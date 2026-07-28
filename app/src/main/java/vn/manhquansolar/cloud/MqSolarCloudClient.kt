@@ -3,6 +3,7 @@ package vn.manhquansolar.cloud
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -37,12 +38,14 @@ class MqSolarCloudClient(
     private var dangDungChuDong = true
     private var lanKetNoiLai = 0
     private var lanCapNhatCuoi = 0L
+    private var theKetNoi = 0L
 
     fun ketNoi(tokenMoi: String, thietBiCsv: String) {
         token = tokenMoi.trim()
         danhSachThietBi = thietBiCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         dangDungChuDong = false
         lanKetNoiLai = 0
+        theKetNoi += 1
         dongKetNoiHienTai()
         guiThietBiDangKy(danhSachThietBi)
         moKetNoiMoi()
@@ -50,6 +53,8 @@ class MqSolarCloudClient(
 
     fun dung() {
         dangDungChuDong = true
+        theKetNoi += 1
+        xuLyChinh.removeCallbacksAndMessages(null)
         webSocket?.close(1000, "Người dùng ngắt kết nối")
         webSocket = null
         phatTrangThai(false, "Đã ngắt kết nối", lanKetNoiLai)
@@ -63,9 +68,13 @@ class MqSolarCloudClient(
         }
 
         phatTrangThai(false, "Đang kết nối tới Cloud Mạnh Quân Solar...", lanKetNoiLai)
-        val request = Request.Builder()
-            .url("wss://api.manhquansolar.io.vn/ws?token=$token")
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host("api.manhquansolar.io.vn")
+            .addPathSegment("ws")
+            .addQueryParameter("token", token)
             .build()
+        val request = Request.Builder().url(url).build()
         webSocket = mayKhach.newWebSocket(request, langNgheWebSocket)
     }
 
@@ -121,7 +130,10 @@ class MqSolarCloudClient(
             else -> 60
         })
         phatTrangThai(false, "$lyDo. Sẽ thử lại sau $treGiay giây", lanKetNoiLai)
-        xuLyChinh.postDelayed({ moKetNoiMoi() }, treGiay * 1000L)
+        val theLucLenLich = theKetNoi
+        xuLyChinh.postDelayed({
+            if (!dangDungChuDong && theLucLenLich == theKetNoi) moKetNoiMoi()
+        }, treGiay * 1000L)
     }
 
     private fun dongKetNoiHienTai() {
