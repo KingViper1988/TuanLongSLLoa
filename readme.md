@@ -93,3 +93,38 @@ Mọi ý kiến đóng góp cũng như các vấn đề phát sinh lỗi vặt c
 Rất nhiều tính năng hỗ trợ, đóng góp code từ phía người dùng đều được hoan nghênh nồng nhiệt!
 
 © Copyright 2026. Made with ❤️ by fb.com/loctrantv for Mạnh Quân Solar Ecosystem.
+
+---
+
+# Mạnh Quân Solar Cloud Android
+
+Repo này cũng chứa app Android Kotlin mẫu để xem dữ liệu Mạnh Quân Solar qua cloud của hãng.
+
+## App Android Kotlin
+
+App Android nằm trong thư mục `app/` và được viết bằng Kotlin. Giao diện sử dụng tiếng Việt, tạo hoàn toàn bằng code Kotlin, không dùng ảnh bitmap. Icon launcher được vẽ bằng vector XML trong mã nguồn.
+
+### Tính năng
+
+- Nhập API token và danh sách Device ID, cách nhau bằng dấu phẩy.
+- Kết nối WebSocket tới cloud Mạnh Quân Solar.
+- Tự gửi gói đăng ký thiết bị sau khi kết nối.
+- Tự giữ kết nối bằng WebSocket ping.
+- Tự kết nối lại khi mất kết nối với độ trễ tăng dần.
+- Hiển thị trạng thái kết nối, số lần thử lại, thời điểm cập nhật cuối và dữ liệu nhận được.
+
+### Build local
+
+```bash
+gradle assembleDebug
+```
+
+APK debug sau khi build nằm tại:
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+## CI/CD GitHub Actions
+
+Workflow `.github/workflows/android-apk.yml` sẽ chạy khi push, pull request hoặc chạy thủ công. Workflow build APK debug và upload file APK vào artifact `manh-quan-solar-debug-apk`.
