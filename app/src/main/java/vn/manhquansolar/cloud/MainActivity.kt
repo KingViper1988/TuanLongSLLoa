@@ -1,13 +1,19 @@
 package vn.manhquansolar.cloud
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -16,244 +22,196 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : Activity() {
-    private lateinit var tokenNhap: EditText
-    private lateinit var thietBiNhap: EditText
-    private lateinit var trangThaiChu: TextView
-    private lateinit var danhSachThietBi: LinearLayout
-    private lateinit var nutKetNoi: Button
-    private lateinit var nutNgat: Button
-    private lateinit var client: MqSolarCloudClient
+private const val BG = 0xFF0B0D0E.toInt()
+private const val SURFACE = 0xFF181A1B.toInt()
+private const val SURFACE_2 = 0xFF242627.toInt()
+private const val WHITE = 0xFFF4F5F5.toInt()
+private const val MUTED = 0xFFA7AAAC.toInt()
+private const val GREEN = 0xFF15BE8A.toInt()
+private const val ORANGE = 0xFFFF9914.toInt()
+private const val BLUE = 0xFF1E9CF0.toInt()
+private const val PURPLE = 0xFFB322D0.toInt()
+private const val RED = 0xFFF05252.toInt()
 
-    private val dinhDangGio = SimpleDateFormat("HH:mm:ss dd/MM/yyyy", Locale("vi", "VN"))
-    private val duLieuMoiNhat = linkedMapOf<String, JSONObject>()
-    private var thietBiDangTheoDoi: List<String> = emptyList()
+class MainActivity : Activity() {
+    private lateinit var content: FrameLayout
+    private lateinit var statusDot: TextView
+    private lateinit var client: MqSolarCloudClient
+    private var tokenInput: EditText? = null
+    private var deviceInput: EditText? = null
+    private var currentTab = 0
+    private val latest = linkedMapOf<String, JSONObject>()
+    private val timeFormat = SimpleDateFormat("HH:mm:ss • dd/MM/yyyy", Locale("vi", "VN"))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        client = MqSolarCloudClient(::capNhatTrangThai, ::capNhatThietBiDangKy, ::capNhatDuLieu)
-        taoGiaoDien()
-        napCauHinhCu()
+        client = MqSolarCloudClient(::onConnection, { }, ::onData)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+        buildShell()
     }
 
-    override fun onDestroy() {
-        client.dung()
-        super.onDestroy()
+    override fun onDestroy() { client.dung(); super.onDestroy() }
+
+    private fun buildShell() {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        root.addView(header())
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(bottomNavigation())
+        setContentView(root)
+        showTab(0)
     }
 
-    private fun taoGiaoDien() {
-        val nen = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 36, 32, 36)
-            setBackgroundColor(Color.rgb(242, 250, 247))
+    private fun header() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(18), dp(14), dp(18), dp(14)); setBackgroundColor(SURFACE)
+        addView(label("‹", 42f, WHITE, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(52), dp(58)))
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(label("Hoà Lưới", 24f, WHITE, true))
+                statusDot = label("  ●", 12f, GREEN, false); addView(statusDot)
+            })
+            addView(label("GTTL 13086648  |  ⌖ Hoà lưới ở Nhà", 14f, MUTED, false))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(iconButton("✎") { showTab(3) })
+        addView(iconButton("⚙") { showTab(3) }.apply { (layoutParams as? LinearLayout.LayoutParams)?.setMargins(dp(10),0,0,0) })
+    }
+
+    private fun bottomNavigation() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(8)); setBackgroundColor(SURFACE)
+        val items = listOf("⌂\nTổng quan", "⌁\nThống kê", "▣\nThiết bị", "⚙\nCài đặt")
+        items.forEachIndexed { index, text ->
+            addView(label(text, 12f, if (index == 0) GREEN else MUTED, index == 0).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(5)); tag = index
+                setOnClickListener { showTab(index) }
+            }, LinearLayout.LayoutParams(0, dp(58), 1f))
         }
+    }
 
-        nen.addView(TextView(this).apply {
-            text = "Mạnh Quân Solar Cloud"
-            textSize = 25f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(7, 59, 50))
-            gravity = Gravity.CENTER
+    private fun showTab(index: Int) {
+        currentTab = index; content.removeAllViews()
+        val view = when (index) { 0 -> dashboard(); 1 -> statistics(); 2 -> devices(); else -> settings() }
+        content.addView(view)
+        val nav = (content.parent as LinearLayout).getChildAt(2) as LinearLayout
+        repeat(nav.childCount) { i -> (nav.getChildAt(i) as TextView).apply { setTextColor(if (i == index) GREEN else MUTED); typeface = if (i == index) Typeface.DEFAULT_BOLD else Typeface.DEFAULT } }
+    }
+
+    private fun page(): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(22)) }
+    private fun scroll(body: LinearLayout) = ScrollView(this).apply { isFillViewport = true; addView(body) }
+
+    private fun dashboard(): View = scroll(page().apply {
+        addView(title("LUỒNG NĂNG LƯỢNG", "●  Online"))
+        addView(card().apply {
+            addView(label("☀  SOLAR", 15f, MUTED, true).center())
+            addView(metric("▱", "0 W", "25.7V | 0.0A", ORANGE).center())
+            addView(label("          │\n⚡ LƯỚI ĐIỆN ─────  INV  0 W  ───── NHÀ ⌂", 17f, WHITE, true).apply { gravity = Gravity.CENTER; setTextColor(BLUE); setPadding(0, dp(18), 0, dp(8)) })
+            addView(label("262 W  •  231.0V            31°  •  96%            262 W  •  231.0V", 13f, MUTED, false).center())
         })
-
-        nen.addView(TextView(this).apply {
-            text = "Theo dõi thiết bị qua cloud, tự giữ kết nối và tự kết nối lại khi bị mất."
-            textSize = 15f
-            setTextColor(Color.rgb(61, 80, 75))
-            setPadding(0, 16, 0, 24)
-            gravity = Gravity.CENTER
+        addView(sectionGap())
+        addView(card().apply {
+            addView(label("HÔM NAY", 16f, MUTED, true))
+            addView(metricsRow(listOf(Triple("Bù lưới", "5.26 kWh", RED), Triple("Hòa lưới", "1.60 kWh", GREEN), Triple("Tiêu thụ", "6.86 kWh", PURPLE))))
+            addView(label("TRONG THÁNG NÀY", 16f, MUTED, true).apply { setPadding(0, dp(20), 0, dp(8)) })
+            addView(metricsRow(listOf(Triple("Bù lưới", "233.23 kWh", RED), Triple("Hòa lưới", "72.11 kWh", GREEN), Triple("Tiêu thụ", "305.35 kWh", PURPLE))))
+            addView(metricsRow(listOf(Triple("ĐÃ TIẾT KIỆM", "241.572 đ", GREEN), Triple("CÒN PHẢI TRẢ", "583.086 đ", RED))))
         })
+        addView(sectionGap()); addView(actionCard("↗", "Thống kê", "Theo dõi hiệu suất thiết bị") { showTab(1) })
+    })
 
-        tokenNhap = EditText(this).apply {
-            hint = "Nhập API token"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        nen.addView(tokenNhap)
-
-        thietBiNhap = EditText(this).apply {
-            hint = "Nhập Device ID, cách nhau bằng dấu phẩy"
-            inputType = InputType.TYPE_CLASS_TEXT
-        }
-        nen.addView(thietBiNhap)
-
-        nutKetNoi = Button(this).apply {
-            text = "Kết nối cloud"
-            setOnClickListener { batDauKetNoi() }
-        }
-        nen.addView(nutKetNoi)
-
-        nutNgat = Button(this).apply {
-            text = "Ngắt kết nối"
-            setOnClickListener { client.dung() }
-        }
-        nen.addView(nutNgat)
-
-        trangThaiChu = TextView(this).apply {
-            text = "Chưa kết nối"
-            textSize = 16f
-            setTextColor(Color.rgb(120, 53, 15))
-            setPadding(0, 24, 0, 16)
-        }
-        nen.addView(trangThaiChu)
-
-        nen.addView(TextView(this).apply {
-            text = "Thông tin thiết bị điện mặt trời"
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(7, 59, 50))
-            setPadding(0, 8, 0, 12)
+    private fun statistics(): View = scroll(page().apply {
+        addView(actionCard("↗", "Thống kê", "Theo dõi hiệu suất thiết bị") {})
+        addView(tabs(listOf("Live", "Hôm nay", "6h", "12h", "24h", "48h"), 2))
+        addView(card().apply {
+            addView(chips(listOf("⚡ Công suất", "☀ Nguồn DC", "♧ Lưới điện", "♨ Nhiệt độ")))
+            addView(EnergyChartView(this@MainActivity, false), LinearLayout.LayoutParams(-1, dp(300)))
+            addView(label("●  Hòa lưới       ●  Lấy lưới", 14f, MUTED, false).center().apply { setPadding(0, dp(6), 0, 0) })
         })
+        addView(sectionGap()); addView(actionCard("▥", "Sản xuất điện", "Sản xuất vs Tiêu thụ") {})
+        addView(tabs(listOf("Hôm nay", "Hôm qua", "Tháng này", "Tháng rồi", "Tất cả"), 0))
+        addView(card().apply {
+            addView(EnergyChartView(this@MainActivity, true), LinearLayout.LayoutParams(-1, dp(330)))
+            addView(metricsRow(listOf(Triple("☀ Hòa lưới", "1.5 kWh", ORANGE), Triple("♧ Lấy lưới", "5.5 kWh", BLUE))))
+        })
+    })
 
-        danhSachThietBi = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    private fun devices(): View = scroll(page().apply {
+        addView(title("THIẾT BỊ CỦA BẠN", "${latest.size.coerceAtLeast(1)} thiết bị"))
+        if (latest.isEmpty()) addView(deviceCard("GTTL 13086648", "Inverter hòa lưới", "Đang chờ dữ liệu Cloud", GREEN))
+        latest.forEach { (id, json) ->
+            val p = json.optJSONObject("payload") ?: json
+            addView(deviceCard(id, if (p.has("pv_voltage")) "Sạc MPPT" else "Inverter hòa lưới", "${p.optDouble("output_power", 0.0).toInt()} W  •  ${p.optDouble("ac_voltage", 0.0)} V", GREEN))
         }
-        nen.addView(danhSachThietBi)
-        hienThiTrangThaiCho(emptyList())
+        addView(sectionGap()); addView(actionCard("＋", "Thêm thiết bị", "Kết nối bằng API Token và Device ID") { showTab(3) })
+    })
 
-        val cuon = ScrollView(this)
-        cuon.addView(nen)
-        setContentView(cuon)
+    private fun settings(): View = scroll(page().apply {
+        addView(title("CÀI ĐẶT KẾT NỐI", "Cloud Mạnh Quân Solar"))
+        addView(card().apply {
+            addView(label("API Token", 14f, MUTED, true)); tokenInput = field("Dán API token", true); addView(tokenInput)
+            addView(label("Device ID", 14f, MUTED, true).apply { setPadding(0, dp(18), 0, 0) }); deviceInput = field("VD: 13086648, 13086649", false); addView(deviceInput)
+            val prefs = getPreferences(MODE_PRIVATE); tokenInput?.setText(prefs.getString("token", "")); deviceInput?.setText(prefs.getString("thietBi", ""))
+            addView(Button(this@MainActivity).apply { text = "KẾT NỐI CLOUD"; setTextColor(Color.WHITE); setBackgroundColor(GREEN); setOnClickListener { connect() } }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(22) })
+            addView(Button(this@MainActivity).apply { text = "NGẮT KẾT NỐI"; setTextColor(RED); setBackgroundColor(SURFACE_2); setOnClickListener { client.dung() } }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+        })
+        addView(sectionGap()); addView(deviceCard("Cập nhật tự động", "Dữ liệu thời gian thực", "WebSocket • Tự kết nối lại", BLUE))
+    })
+
+    private fun connect() {
+        val token = tokenInput?.text.toString().trim(); val ids = deviceInput?.text.toString().trim()
+        getPreferences(MODE_PRIVATE).edit().putString("token", token).putString("thietBi", ids).apply()
+        client.ketNoi(token, ids)
     }
 
-    private fun batDauKetNoi() {
-        val token = tokenNhap.text.toString()
-        val thietBi = thietBiNhap.text.toString()
-        getPreferences(MODE_PRIVATE).edit()
-            .putString("token", token)
-            .putString("thietBi", thietBi)
-            .apply()
-        duLieuMoiNhat.clear()
-        thietBiDangTheoDoi = thietBi.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        hienThiTrangThaiCho(thietBiDangTheoDoi)
-        client.ketNoi(token, thietBi)
+    private fun onConnection(state: TrangThaiKetNoi) = runOnUiThread {
+        statusDot.setTextColor(if (state.dangKetNoi) GREEN else ORANGE)
+        statusDot.text = if (state.dangKetNoi) "  ●" else "  ◌"
     }
 
-    private fun napCauHinhCu() {
-        val luu = getPreferences(MODE_PRIVATE)
-        tokenNhap.setText(luu.getString("token", ""))
-        thietBiNhap.setText(luu.getString("thietBi", ""))
+    private fun onData(id: String, data: JSONObject) = runOnUiThread {
+        latest[id] = data
+        if (currentTab == 0 || currentTab == 2) showTab(currentTab)
     }
 
-    private fun capNhatTrangThai(trangThai: TrangThaiKetNoi) {
-        val mau = if (trangThai.dangKetNoi) Color.rgb(21, 128, 61) else Color.rgb(180, 83, 9)
-        trangThaiChu.setTextColor(mau)
-        val capNhatCuoi = if (trangThai.lanCapNhatCuoi > 0) {
-            "\nCập nhật cuối: ${dinhDangGio.format(Date(trangThai.lanCapNhatCuoi))}"
-        } else ""
-        trangThaiChu.text = "Trạng thái: ${trangThai.thongDiep}\nSố lần thử kết nối lại: ${trangThai.lanKetNoiLai}$capNhatCuoi"
+    private fun title(main: String, sub: String) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), 0, dp(4), dp(14))
+        addView(label(main, 19f, WHITE, true), LinearLayout.LayoutParams(0, -2, 1f)); addView(label(sub, 13f, GREEN, true))
     }
 
-    private fun capNhatThietBiDangKy(deviceIds: List<String>) {
-        if (deviceIds.isNotEmpty()) thietBiDangTheoDoi = deviceIds
-        hienThiTrangThaiCho(thietBiDangTheoDoi)
+    private fun card() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(18)); setBackgroundColor(SURFACE) }
+    private fun metric(icon: String, value: String, detail: String, color: Int) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; addView(label(icon, 36f, color, false)); addView(label(value, 24f, WHITE, true)); addView(label(detail, 13f, MUTED, false)) }
+    private fun metricsRow(items: List<Triple<String,String,Int>>) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        items.forEach { item -> addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(4), dp(12), dp(4), dp(12)); setBackgroundColor(SURFACE_2); addView(label(item.first, 13f, item.third, true).center()); addView(label(item.second, 17f, WHITE, true).center()) }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) }) }
     }
+    private fun actionCard(icon: String, name: String, subtitle: String, click: () -> Unit) = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(18), dp(16), dp(18)); setBackgroundColor(SURFACE); addView(label(icon, 28f, BLUE, true).center(), LinearLayout.LayoutParams(dp(60), dp(60))); addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; addView(label(name, 20f, WHITE, true)); addView(label(subtitle, 14f, MUTED, false)) }, LinearLayout.LayoutParams(0, -2, 1f)); setOnClickListener { click() } }
+    private fun deviceCard(id: String, type: String, detail: String, color: Int) = card().apply { val lp = LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(12); layoutParams=lp; addView(label("●  ONLINE", 12f, color, true)); addView(label(id, 20f, WHITE, true)); addView(label(type, 14f, MUTED, false)); addView(label(detail, 16f, color, true).apply { setPadding(0,dp(12),0,0) }) }
+    private fun tabs(items: List<String>, selected: Int) = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(12)); items.forEachIndexed { i, s -> addView(label(s, 13f, if(i==selected) GREEN else MUTED, i==selected).apply { gravity=Gravity.CENTER; setPadding(dp(6),dp(12),dp(6),dp(12)); setBackgroundColor(if(i==selected) SURFACE else SURFACE_2) }, LinearLayout.LayoutParams(0,-2,1f)) } }
+    private fun chips(items: List<String>) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(LinearLayout(this@MainActivity).apply { items.forEachIndexed { i,s -> addView(label(s,14f,if(i==0) Color.BLACK else MUTED,true).apply { gravity=Gravity.CENTER; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundColor(if(i==0) WHITE else SURFACE_2) }, LinearLayout.LayoutParams(-2,-2).apply { rightMargin=dp(8) }) } }) }
+    private fun field(hintText: String, secret: Boolean) = EditText(this).apply { hint=hintText; setHintTextColor(0xFF686B6D.toInt()); setTextColor(WHITE); textSize=15f; setPadding(dp(14),0,dp(14),0); setBackgroundColor(SURFACE_2); inputType=if(secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT; layoutParams=LinearLayout.LayoutParams(-1,dp(52)) }
+    private fun iconButton(text: String, click: () -> Unit) = label(text, 25f, WHITE, false).apply { gravity=Gravity.CENTER; setBackgroundColor(SURFACE_2); layoutParams=LinearLayout.LayoutParams(dp(52),dp(52)); setOnClickListener{click()} }
+    private fun label(text: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply { this.text=text; textSize=size; setTextColor(color); typeface=if(bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
+    private fun TextView.center() = apply { gravity=Gravity.CENTER }
+    private fun sectionGap() = View(this).apply { layoutParams=LinearLayout.LayoutParams(-1,dp(14)) }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
 
-    private fun capNhatDuLieu(deviceId: String, duLieu: JSONObject) {
-        duLieuMoiNhat[deviceId] = duLieu
-        if (deviceId !in thietBiDangTheoDoi) thietBiDangTheoDoi = thietBiDangTheoDoi + deviceId
-        hienThiTrangThaiCho(thietBiDangTheoDoi)
-    }
-
-    private fun hienThiTrangThaiCho(deviceIds: List<String>) {
-        danhSachThietBi.removeAllViews()
-        if (deviceIds.isEmpty()) {
-            danhSachThietBi.addView(taoTheThongTin("Chưa có thiết bị", "Nhập đúng Device ID rồi bấm Kết nối cloud để bắt đầu theo dõi."))
-            return
+private class EnergyChartView(context: android.content.Context, private val bars: Boolean) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply { color=MUTED; textSize=12*resources.displayMetrics.scaledDensity }
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c); val l=42f; val r=width-12f; val top=24f; val bottom=height-34f
+        paint.strokeWidth=1f; paint.color=0xFF303233.toInt()
+        repeat(5) { i -> val y=top+(bottom-top)*i/4; c.drawLine(l,y,r,y,paint); c.drawText(if(bars) "${(4-i)*0.5}" else listOf("2.5k","2.0k","1.5k","500","0")[i],2f,y+5,labels) }
+        if (bars) {
+            val values=listOf(.72f,.55f,.42f,.53f,.46f,.43f,.35f,.37f,.2f,.82f,.4f,.36f,.39f,.32f,.29f,.48f,.27f,.33f,.31f,.78f,.34f,.3f,.29f)
+            val gap=(r-l)/values.size; values.forEachIndexed { i,v -> paint.color=if(i in 5..15) ORANGE else BLUE; c.drawRect(l+i*gap+2,bottom-(bottom-top)*v,l+(i+1)*gap-3,bottom,paint) }
+        } else {
+            val vals=listOf(.1f,.11f,.09f,.16f,.12f,.14f,.18f,.16f,.17f,.06f,.15f,.2f,.14f,.14f,.27f,1f,.2f,.17f,.16f,.16f,.15f,.14f,.14f)
+            paint.color=ORANGE; paint.style=Paint.Style.STROKE; paint.strokeWidth=4f; val p=Path(); vals.forEachIndexed { i,v -> val x=l+(r-l)*i/(vals.size-1); val y=bottom-(bottom-top)*v; if(i==0)p.moveTo(x,y) else p.lineTo(x,y) }; c.drawPath(p,paint); paint.style=Paint.Style.FILL
         }
-
-        deviceIds.forEach { deviceId ->
-            val duLieu = duLieuMoiNhat[deviceId]
-            val noiDung = if (duLieu == null) {
-                "Đã đăng ký theo dõi. Đang chờ cloud gửi dữ liệu đo thực tế.\nNếu chờ lâu, hãy kiểm tra Device ID, trạng thái online của thiết bị và quyền token."
-            } else {
-                taoNoiDungThietBi(deviceId, duLieu)
-            }
-            danhSachThietBi.addView(taoTheThongTin("Thiết bị: $deviceId", noiDung))
-        }
-    }
-
-    private fun taoNoiDungThietBi(deviceId: String, duLieu: JSONObject): String {
-        val payload = duLieu.optJSONObject("payload") ?: duLieu
-        val loai = xacDinhLoaiThietBi(duLieu, payload)
-        return buildString {
-            appendLine("Loại thiết bị: $loai")
-            appendLine("Thời gian nhận: ${dinhDangGio.format(Date())}")
-            appendLine()
-            val danhSachChiSo = chiSoTheoLoai(loai, payload)
-            if (danhSachChiSo.isEmpty()) {
-                appendLine("Cloud đã gửi dữ liệu nhưng chưa nhận ra định dạng chỉ số.")
-                appendLine("Dữ liệu thô:")
-                payload.keys().forEach { khoa -> appendLine("$khoa: ${payload.opt(khoa)}") }
-            } else {
-                danhSachChiSo.forEach { appendLine(it) }
-            }
-            if (deviceId.isBlank()) appendLine("Lưu ý: bản tin cloud không có Device ID rõ ràng.")
-        }
-    }
-
-    private fun xacDinhLoaiThietBi(goc: JSONObject, payload: JSONObject): String {
-        val topic = goc.optString("topic", "")
-        return when {
-            topic.contains("grid_tie_inverter", ignoreCase = true) || payload.has("dc_voltage") -> "Inverter hòa lưới"
-            topic.contains("mppt_charger", ignoreCase = true) || payload.has("pv_voltage") -> "Sạc MPPT"
-            else -> "Chưa xác định"
-        }
-    }
-
-    private fun chiSoTheoLoai(loai: String, payload: JSONObject): List<String> {
-        val inverter = listOf(
-            dongChiSo(payload, "dc_voltage", "Điện áp DC", "V"),
-            dongChiSo(payload, "ac_voltage", "Điện áp AC/lưới", "V"),
-            dongChiSo(payload, "output_power", "Công suất hòa lưới", "W"),
-            dongChiSo(payload, "limmiter_power", "Công suất lấy lưới", "W"),
-            dongChiSo(payload, "limmiter_today", "Điện lưới hôm nay", "kWh"),
-            dongChiSo(payload, "limmiter_total", "Tổng điện lưới", "kWh"),
-            dongChiSo(payload, "energy_today", "Sản lượng hôm nay", "kWh"),
-            dongChiSo(payload, "energy_total", "Tổng sản lượng", "kWh"),
-            dongChiSo(payload, "temperature", "Nhiệt độ", "°C"),
-        ).filterNotNull()
-        val sacMppt = listOf(
-            dongChiSo(payload, "pv_voltage", "Điện áp pin PV", "V"),
-            dongChiSo(payload, "pv_current", "Dòng pin PV", "A"),
-            dongChiSo(payload, "bat_voltage", "Điện áp ắc quy", "V"),
-            dongChiSo(payload, "bat_current", "Dòng sạc ắc quy", "A"),
-            dongChiSo(payload, "charge_power", "Công suất sạc", "W"),
-            dongChiSo(payload, "today_kwh", "Sạc hôm nay", "kWh"),
-            dongChiSo(payload, "total_kwh", "Tổng điện đã sạc", "kWh"),
-            dongChiSo(payload, "temperature", "Nhiệt độ", "°C"),
-            dongTrangThaiSac(payload),
-        ).filterNotNull()
-        return when (loai) {
-            "Inverter hòa lưới" -> inverter
-            "Sạc MPPT" -> sacMppt
-            else -> inverter.ifEmpty { sacMppt }
-        }
-    }
-
-    private fun dongChiSo(payload: JSONObject, khoa: String, ten: String, donVi: String): String? {
-        if (!payload.has(khoa) || payload.isNull(khoa)) return null
-        return "$ten: ${payload.opt(khoa)} $donVi"
-    }
-
-    private fun dongTrangThaiSac(payload: JSONObject): String? {
-        if (!payload.has("status") || payload.isNull("status")) return null
-        val trangThai = if (payload.optInt("status") == 1) "Đang sạc" else "Nghỉ"
-        return "Trạng thái sạc: $trangThai"
-    }
-
-    private fun taoTheThongTin(tieuDe: String, noiDung: String): TextView {
-        return TextView(this).apply {
-            text = "$tieuDe\n$noiDung"
-            textSize = 15f
-            setTextColor(Color.rgb(20, 83, 45))
-            setPadding(20, 18, 20, 18)
-            setBackgroundColor(Color.WHITE)
-            val khoangCach = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-            khoangCach.setMargins(0, 0, 0, 18)
-            layoutParams = khoangCach
-        }
+        for(i in 0..5) c.drawText(if(bars) "%02d".format(i*4) else listOf("16:30","17:40","18:50","20:00","21:10","22:20")[i],l+(r-l)*i/5-12,bottom+24,labels)
     }
 }
